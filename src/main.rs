@@ -401,7 +401,7 @@ fn setup_touch_ui(mut commands: Commands) {
         });
 }
 
-fn player_movement(
+fn spawn_touch_button(
     keys: Res<ButtonInput<KeyCode>>,
     mut btn_query: Query<(&Interaction, &TouchAction, &mut BackgroundColor), With<Button>>,
     mut query: Query<&mut LinearVelocity, With<Player>>,
