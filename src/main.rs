@@ -336,7 +336,6 @@ fn append_prism_geometry(
     }
 }
 
-fn player_movement(
     fn spawn_touch_button(parent: &mut ChildBuilder, action: TouchAction, label: &str, left: f32, bottom: f32, width: f32) {
     parent
         .spawn((
@@ -401,7 +400,7 @@ fn setup_touch_ui(mut commands: Commands) {
         });
 }
 
-fn spawn_touch_button(
+fn player_movement(
     keys: Res<ButtonInput<KeyCode>>,
     mut btn_query: Query<(&Interaction, &TouchAction, &mut BackgroundColor), With<Button>>,
     mut query: Query<&mut LinearVelocity, With<Player>>,
