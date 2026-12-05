@@ -449,6 +449,4 @@ fn player_movement(
     }
 }
 
-    }
-}
 
