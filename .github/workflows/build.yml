@@ -48,3 +48,10 @@ jobs:
         with:
           name: prism-sandbox-web
           path: dist/
+      - name: Publicar jogo no link web (GitHub Pages)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          personal_token: ${{ secrets.WEB_DEPLOY_TOKEN }}
+          external_repository: penteadog98-dev/prism_sandbox_web
+          publish_branch: gh-pages
+          publish_dir: ./dist
