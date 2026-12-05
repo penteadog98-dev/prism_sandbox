@@ -337,7 +337,73 @@ fn append_prism_geometry(
 }
 
 fn player_movement(
+    fn spawn_touch_button(parent: &mut ChildBuilder, action: TouchAction, label: &str, left: f32, bottom: f32, width: f32) {
+    parent
+        .spawn((
+            Button,
+            action,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(left),
+                bottom: Val::Px(bottom),
+                width: Val::Px(width),
+                height: Val::Px(64.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.25)),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(label),
+                TextFont { font_size: 22.0, ..default() },
+                TextColor(Color::WHITE),
+            ));
+        });
+}
+
+fn setup_touch_ui(mut commands: Commands) {
+    commands
+        .spawn(Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        })
+        .with_children(|root| {
+            spawn_touch_button(root, TouchAction::Forward, "^", 92.0, 156.0, 64.0);
+            spawn_touch_button(root, TouchAction::Backward, "v", 92.0, 20.0, 64.0);
+            spawn_touch_button(root, TouchAction::Left, "<", 20.0, 88.0, 64.0);
+            spawn_touch_button(root, TouchAction::Right, ">", 164.0, 88.0, 64.0);
+
+            root.spawn((
+                Button,
+                TouchAction::Jump,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(24.0),
+                    bottom: Val::Px(50.0),
+                    width: Val::Px(110.0),
+                    height: Val::Px(74.0),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.2, 0.85, 0.6, 0.4)),
+            ))
+            .with_children(|btn| {
+                btn.spawn((
+                    Text::new("PULAR"),
+                    TextFont { font_size: 20.0, ..default() },
+                    TextColor(Color::WHITE),
+                ));
+            });
+        });
+}
+
+fn player_movement(
     keys: Res<ButtonInput<KeyCode>>,
+    mut btn_query: Query<(&Interaction, &TouchAction, &mut BackgroundColor), With<Button>>,
     mut query: Query<&mut LinearVelocity, With<Player>>,
 ) {
     let Ok(mut vel) = query.get_single_mut() else {
@@ -345,18 +411,44 @@ fn player_movement(
     };
 
     let mut dir = Vec3::ZERO;
+    let mut jump_pressed = keys.just_pressed(KeyCode::Space);
+
     if keys.pressed(KeyCode::KeyW) { dir.z -= 1.0; }
     if keys.pressed(KeyCode::KeyS) { dir.z += 1.0; }
     if keys.pressed(KeyCode::KeyA) { dir.x -= 1.0; }
     if keys.pressed(KeyCode::KeyD) { dir.x += 1.0; }
+
+    for (interaction, action, mut bg_color) in &mut btn_query {
+        match *interaction {
+            Interaction::Pressed => {
+                *bg_color = BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.55));
+                match action {
+                    TouchAction::Forward => dir.z -= 1.0,
+                    TouchAction::Backward => dir.z += 1.0,
+                    TouchAction::Left => dir.x -= 1.0,
+                    TouchAction::Right => dir.x += 1.0,
+                    TouchAction::Jump => jump_pressed = true,
+                }
+            }
+            _ => {
+                *bg_color = match action {
+                    TouchAction::Jump => BackgroundColor(Color::srgba(0.2, 0.85, 0.6, 0.4)),
+                    _ => BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.25)),
+                };
+            }
+        }
+    }
 
     let speed = 5.0;
     let move_vec = dir.normalize_or_zero() * speed;
     vel.x = move_vec.x;
     vel.z = move_vec.z;
 
-    if keys.just_pressed(KeyCode::Space) && vel.y.abs() < 0.05 {
+    if jump_pressed && vel.y.abs() < 0.05 {
         vel.y = 6.5;
+    }
+}
+
     }
 }
 
