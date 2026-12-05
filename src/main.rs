@@ -34,11 +34,21 @@ struct WorldMeshEntity;
 #[derive(Component)]
 struct CellColliderEntity(IVec3);
 
+#[derive(Component, Clone, Copy)]
+enum TouchAction {
+    Forward,
+    Backward,
+    Left,
+    Right,
+    Jump,
+}
+
 fn main() {
     App::new()
         .add_plugins((DefaultPlugins, PhysicsPlugins::default()))
         .init_resource::<VoxelWorld>()
-        .add_systems(Startup, (setup_scene, generate_simple_terrain).chain())
+        .add_systems(Startup, (setup_scene, setup_touch_ui, generate_simple_terrain).chain())
+
         .add_systems(
             Update,
             (
