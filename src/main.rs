@@ -328,3 +328,25 @@ fn append_prism_geometry(
 
 fn player_movement(
     keys: Res<ButtonInput<KeyCode>>,
+    mut query: Query<&mut LinearVelocity, With<Player>>,
+) {
+    let Ok(mut vel) = query.get_single_mut() else {
+        return;
+    };
+
+    let mut dir = Vec3::ZERO;
+    if keys.pressed(KeyCode::KeyW) { dir.z -= 1.0; }
+    if keys.pressed(KeyCode::KeyS) { dir.z += 1.0; }
+    if keys.pressed(KeyCode::KeyA) { dir.x -= 1.0; }
+    if keys.pressed(KeyCode::KeyD) { dir.x += 1.0; }
+
+    let speed = 5.0;
+    let move_vec = dir.normalize_or_zero() * speed;
+    vel.x = move_vec.x;
+    vel.z = move_vec.z;
+
+    if keys.just_pressed(KeyCode::Space) && vel.y.abs() < 0.05 {
+        vel.y = 6.5;
+    }
+}
+
