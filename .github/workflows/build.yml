@@ -40,12 +40,50 @@ jobs:
             <style>
               html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #87bde8; touch-action: none; }
               canvas { display: block; touch-action: none; outline: none; }
+              #status { position: fixed; left: 8px; right: 8px; top: 40px; z-index: 10; padding: 6px; color: #fff; background: rgba(0, 0, 0, 0.55); font: 12px monospace; white-space: pre-wrap; pointer-events: none; }
             </style>
           </head>
           <body>
+            <div id="status">Carregando Prism Sandbox...</div>
             <script type="module">
-              import init from './prism_sandbox.js';
-              init();
+              const box = document.getElementById('status');
+              const lines = [];
+              function show(msg) {
+                lines.push(msg);
+                if (lines.length > 8) { lines.shift(); }
+                box.textContent = lines.join('\n');
+              }
+
+              const gl2 = !!document.createElement('canvas').getContext('webgl2');
+              show('WebGPU: ' + (navigator.gpu ? 'sim' : 'nao') + ' | WebGL2: ' + (gl2 ? 'sim' : 'nao'));
+              show('Baixando e iniciando o jogo (.wasm)...');
+
+              const oldError = console.error;
+              console.error = function (...args) {
+                show('ERRO: ' + args.join(' ').slice(0, 300));
+                oldError.apply(console, args);
+              };
+              window.addEventListener('error', (e) => show('ERRO JS: ' + e.message));
+              window.addEventListener('unhandledrejection', (e) => show('ERRO: ' + e.reason));
+
+              try {
+                const mod = await import('./prism_sandbox.js');
+                await mod.default();
+                show('Motor iniciado. Se a tela ficar preta, o desenho falhou (veja as linhas acima).');
+              } catch (e) {
+                const msg = String(e && e.message ? e.message : e);
+                if (msg.indexOf('control flow') >= 0) {
+                  show('Motor iniciado.');
+                } else {
+                  show('FALHA AO INICIAR: ' + msg);
+                }
+              }
+
+              setTimeout(() => {
+                if (lines.every((l) => l.indexOf('ERRO') < 0 && l.indexOf('FALHA') < 0)) {
+                  box.style.display = 'none';
+                }
+              }, 8000);
             </script>
           </body>
           </html>
@@ -56,6 +94,7 @@ jobs:
         with:
           name: prism-sandbox-web
           path: dist/
+
       - name: Publicar jogo no link web (GitHub Pages)
         uses: peaceiris/actions-gh-pages@v4
         with:
