@@ -1,3 +1,4 @@
+mod diag;
 mod prism;
 
 use avian3d::prelude::*;
@@ -175,6 +176,7 @@ enum TouchAction {
 
 fn main() {
     App::new()
+        .add_plugins(diag::DiagPlugin)
         .insert_resource(ClearColor(sky_color()))
         .insert_resource(AmbientLight {
             color: Color::WHITE,
@@ -201,8 +203,12 @@ fn main() {
             (
                 setup_scene,
                 setup_touch_ui,
+                diag::probe_begin(diag::Probe::Terrain),
                 generate_terrain,
+                diag::probe_end(diag::Probe::Terrain),
+                diag::probe_begin(diag::Probe::Mesh),
                 build_world_mesh,
+                diag::probe_end(diag::Probe::Mesh),
             )
                 .chain(),
         )
@@ -210,9 +216,15 @@ fn main() {
             Update,
             (
                 player_input,
+                diag::probe_begin(diag::Probe::Wave),
                 update_energy_wave,
+                diag::probe_end(diag::Probe::Wave),
+                diag::probe_begin(diag::Probe::Colliders),
                 update_presence_colliders,
+                diag::probe_end(diag::Probe::Colliders),
+                diag::probe_begin(diag::Probe::Colors),
                 update_cell_colors,
+                diag::probe_end(diag::Probe::Colors),
                 camera_follow,
                 update_hud,
             )
@@ -318,7 +330,6 @@ fn generate_terrain(mut world: ResMut<VoxelWorld>) {
         }
     }
 }
-
 // ---------------------------------------------------------------------------
 // Malha única do mundo (geometria estática + cores de vértice dinâmicas)
 // ---------------------------------------------------------------------------
@@ -638,7 +649,6 @@ fn update_energy_wave(
 
     world.frontier = next;
 }
-
 // ---------------------------------------------------------------------------
 // Colliders só dentro da Bolha de Presença
 // ---------------------------------------------------------------------------
@@ -907,7 +917,6 @@ fn setup_touch_ui(mut commands: Commands) {
             );
         });
 }
-
 fn player_input(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
