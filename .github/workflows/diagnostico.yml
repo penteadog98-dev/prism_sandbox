@@ -1,0 +1,213 @@
+name: Diagnostico Prism Sandbox
+
+# Roda EXCLUSIVAMENTE em pushes na branch "diagnostico" (sem execução manual).
+# A main continua usando build.yml.
+# Publica numa subpasta separada do prism_sandbox_web, sem tocar na raiz da main.
+on:
+  push:
+    branches: [ diagnostico ]
+
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    env:
+      # Versão do crate wasm-bindgen que o Cargo.lock resolve (conferida em 2026-12-08).
+      # O wasm-bindgen-cli instalado precisa ser EXATAMENTE a mesma versão.
+      WASM_BINDGEN_VERSION: "0.2.130"
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar Rust com suporte WebAssembly
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache das dependências Bevy e Avian3D
+        uses: Swatinem/rust-cache@v2
+
+      - name: Fixar e conferir a versão do wasm-bindgen
+        run: |
+          cargo generate-lockfile
+          LOCKED=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -n1)
+          echo "wasm-bindgen no Cargo.lock: $LOCKED | fixado neste workflow: $WASM_BINDGEN_VERSION"
+          if [ "$LOCKED" != "$WASM_BINDGEN_VERSION" ]; then
+            echo "::error::O Cargo.lock resolveu wasm-bindgen $LOCKED, diferente do fixado ($WASM_BINDGEN_VERSION). Atualize WASM_BINDGEN_VERSION no diagnostico.yml."
+            exit 1
+          fi
+          cargo install wasm-bindgen-cli --version "=$WASM_BINDGEN_VERSION" --locked
+
+      - name: Compilar o jogo para navegador
+        run: cargo build --release --target wasm32-unknown-unknown
+
+      - name: Gerar arquivos de diagnóstico
+        run: |
+          mkdir -p dist
+          wasm-bindgen --out-dir dist --target web target/wasm32-unknown-unknown/release/prism_sandbox.wasm
+          cat << 'EOF' > dist/index.html
+          <!DOCTYPE html>
+          <html>
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <title>Prism Sandbox (diagnostico)</title>
+            <style>
+              html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #87bde8; touch-action: none; }
+              canvas { display: block; touch-action: none; outline: none; }
+              #jsbox { position: fixed; left: 8px; right: 8px; bottom: 232px; z-index: 10; max-height: 45vh; overflow: hidden; padding: 6px; color: #fff; background: rgba(0, 0, 0, 0.6); font: 10px/1.15 monospace; white-space: pre-wrap; pointer-events: none; }
+              #jsbtn { position: fixed; right: 8px; top: 44px; z-index: 20; width: 44px; height: 30px; border: 0; border-radius: 4px; color: #fff; background: rgba(40, 110, 220, 0.75); font: bold 14px monospace; }
+            </style>
+          </head>
+          <body>
+            <button id="jsbtn">JS</button>
+            <div id="jsbox">Carregando Prism Sandbox (diagnostico)...</div>
+            <script type="module">
+              const T0 = performance.now();
+              const box = document.getElementById('jsbox');
+              document.getElementById('jsbtn').addEventListener('click', () => {
+                box.style.display = (box.style.display === 'none') ? 'block' : 'none';
+              });
+
+              const info = [];
+              const rows = [];
+              const errors = [];
+              const ev = { js: null, dl: null, init: null, canvas: null };
+
+              function r0(x) { return (x === null || x === undefined) ? '--' : x.toFixed(0); }
+              function pad(s, n) { s = String(s); while (s.length < n) { s = ' ' + s; } return s; }
+              let renderPending = false;
+              function scheduleRender() {
+                if (renderPending) { return; }
+                renderPending = true;
+                setTimeout(() => { renderPending = false; render(); }, 250);
+              }
+              // Registro central de erros: cada mensagem tem no maximo 300 caracteres,
+              // a lista guarda no maximo 50 mensagens (as mais antigas saem primeiro).
+              function addError(text) {
+                errors.push(String(text).slice(0, 300));
+                if (errors.length > 50) { errors.shift(); }
+                scheduleRender();
+              }
+              function render() {
+                let t = info.join('\n');
+                if (rows.length) {
+                  t += '\ns fps med max  (ms/quadro do navegador; J=glue D=download I=init C=canvas)\n' + rows.join('\n');
+                }
+                if (errors.length) { t += '\n' + errors.slice(-4).join('\n'); }
+                box.textContent = t;
+              }
+
+              const gl2 = !!document.createElement('canvas').getContext('webgl2');
+              info.push('WebGPU: ' + (navigator.gpu ? 'sim' : 'nao') + ' | WebGL2: ' + (gl2 ? 'sim' : 'nao') + ' | DPR: ' + window.devicePixelRatio);
+              info.push('pagina -> script: ' + r0(T0) + ' ms');
+              render();
+
+              const oldError = console.error;
+              console.error = function (...args) {
+                addError('ERRO: ' + args.join(' '));
+                oldError.apply(console, args);
+              };
+              window.addEventListener('error', (e) => { addError('ERRO JS: ' + e.message); });
+              window.addEventListener('unhandledrejection', (e) => { addError('ERRO: ' + e.reason); });
+
+              // Marca o instante em que o Bevy cria o canvas.
+              new MutationObserver((list, obs) => {
+                if (document.querySelector('canvas') && ev.canvas === null) {
+                  ev.canvas = performance.now();
+                  info.push('canvas criado em: ' + r0(ev.canvas) + ' ms');
+                  render();
+                  obs.disconnect();
+                }
+              }).observe(document.body, { childList: true, subtree: true });
+
+              // Medidor de quadros independente do Bevy (primeiros 26 s da pagina).
+              let last = performance.now();
+              let cur = 0, fr = 0, sum = 0, mx = 0;
+              function tags(sec) {
+                let t = '';
+                if (ev.js !== null && Math.floor((ev.js - T0) / 1000) === sec) { t += ' J'; }
+                if (ev.dl !== null && Math.floor((ev.dl - T0) / 1000) === sec) { t += ' D'; }
+                if (ev.init !== null && Math.floor((ev.init - T0) / 1000) === sec) { t += ' I'; }
+                if (ev.canvas !== null && Math.floor((ev.canvas - T0) / 1000) === sec) { t += ' C'; }
+                return t;
+              }
+              function pushRow(sec) {
+                const med = fr > 0 ? sum / fr : null;
+                rows.push(pad(sec, 2) + ' ' + pad(fr, 3) + ' ' + pad(r0(med), 3) + ' ' + pad(fr > 0 ? r0(mx) : '--', 4) + tags(sec));
+                fr = 0; sum = 0; mx = 0;
+              }
+              function tick(now) {
+                const dt = now - last;
+                last = now;
+                const sec = Math.floor((now - T0) / 1000);
+                let changed = false;
+                while (cur < sec && cur < 26) { pushRow(cur); cur++; changed = true; }
+                fr++; sum += dt; if (dt > mx) { mx = dt; }
+                // O painel só é atualizado quando fecha um segundo (dado novo), nunca a cada quadro.
+                if (changed) { render(); }
+                if (sec < 26) { requestAnimationFrame(tick); }
+              }
+              requestAnimationFrame(tick);
+
+              function reportWasm() {
+                try {
+                  const wasm = performance.getEntriesByType('resource').find((e) => e.name.indexOf('.wasm') >= 0);
+                  if (!wasm) { info.push('wasm: entrada de rede nao encontrada'); return; }
+                  ev.dl = wasm.responseEnd;
+                  const kb = (n) => (n / 1024).toFixed(0) + ' KB';
+                  let origem = 'baixado';
+                  if (wasm.transferSize === 0 && wasm.decodedBodySize > 0) { origem = 'cache do navegador (heuristica)'; }
+                  else if (wasm.transferSize > 0 && wasm.transferSize < 2000 && wasm.encodedBodySize > 0) { origem = 'revalidado 304 (heuristica)'; }
+                  info.push('wasm: download ' + r0(wasm.responseEnd - wasm.startTime) + ' ms (' + r0(wasm.startTime) + ' -> ' + r0(wasm.responseEnd) + ') | transferido ' + kb(wasm.transferSize) + ' | corpo ' + kb(wasm.encodedBodySize) + ' (descomprimido ' + kb(wasm.decodedBodySize) + ') | ' + origem);
+                  if (ev.init !== null && ev.init > wasm.responseEnd) {
+                    info.push('compilar+instanciar: ~' + r0(ev.init - wasm.responseEnd) + ' ms (estimativa: init pronto - fim do download)');
+                  }
+                } catch (e) {
+                  info.push('wasm: falha ao ler tempos de rede: ' + e);
+                }
+              }
+
+              const initStart = performance.now();
+              try {
+                const mod = await import('./prism_sandbox.js');
+                ev.js = performance.now();
+                info.push('glue JS pronto em: ' + r0(ev.js) + ' ms');
+                render();
+                await mod.default();
+                ev.init = performance.now();
+                info.push('init() pronto em: ' + r0(ev.init) + ' ms (levou ' + r0(ev.init - initStart) + ' ms desde o glue)');
+              } catch (e) {
+                const msg = String(e && e.message ? e.message : e);
+                ev.init = performance.now();
+                if (msg.indexOf('control flow') >= 0) {
+                  info.push('init() pronto em: ' + r0(ev.init) + ' ms (saida por excecao de fluxo)');
+                } else {
+                  errors.push('FALHA AO INICIAR: ' + msg);
+                }
+              }
+              reportWasm();
+              render();
+
+              setTimeout(() => {
+                if (errors.length === 0) { box.style.display = 'none'; }
+              }, 40000);
+            </script>
+          </body>
+          </html>
+          EOF
+
+      - name: Salvar build para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: prism-sandbox-web-diagnostico
+          path: dist/
+
+      - name: Publicar diagnóstico na subpasta (sem tocar na raiz da main)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          personal_token: ${{ secrets.WEB_DEPLOY_TOKEN }}
+          external_repository: penteadog98-dev/prism_sandbox_web
+          publish_branch: gh-pages
+          publish_dir: ./dist
+          destination_dir: diagnostico
+          keep_files: true
