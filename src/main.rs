@@ -1,3 +1,4 @@
+
 mod diag;
 mod prism;
 
@@ -13,30 +14,23 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::PI;
 
 // ---------------------------------------------------------------------------
-// Parâmetros ajustáveis (mexa aqui para calibrar desempenho e visual)
+// Parâmetros ajustáveis
 // ---------------------------------------------------------------------------
 
-/// Meia-largura do chão em células (chão = (2*R+1) x (2*R+1) células).
 const GROUND_RADIUS: i32 = 32;
-/// Bolha de Presença: raio horizontal (em células) sempre ativo ao redor do jogador.
 const PRESENCE_RADIUS: i32 = 3;
-/// Bolha de Presença: raio vertical (em células).
 const PRESENCE_RADIUS_Y: i32 = 3;
-/// Intervalo (segundos) entre cada "passo" da Onda de Energia.
 const WAVE_STEP_SECONDS: f32 = 0.09;
-/// Alcance horizontal máximo da onda a partir do jogador (em células).
 const WAVE_RANGE: i32 = 16;
-/// Duração (segundos) do brilho de flash quando um prisma acende.
 const FLASH_SECONDS: f32 = 1.2;
-/// Intervalo mínimo (segundos) entre atualizações de cor na malha (~15 Hz).
 const COLOR_UPDATE_SECONDS: f32 = 0.066;
-/// TESTE DE DESEMPENHO (A/B) — atualização dinâmica das cores da malha.
-/// `true`  = Teste A: comportamento original.
-/// `false` = Teste B: desativa as atualizações dinâmicas das cores.
+
+/// TESTE A/B:
+/// true  = Teste A: comportamento original.
+/// false = Teste B: desativa atualizações dinâmicas das cores.
 const DYNAMIC_COLOR_UPDATES: bool = true;
-/// Distância da câmera em relação ao jogador (antes de aplicar a rotação).
+
 const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 9.0, 14.0);
-/// Velocidade de rotação da câmera pelos botões (rad/s).
 const CAMERA_TURN_SPEED: f32 = 1.8;
 
 fn sky_color() -> Color {
@@ -52,9 +46,7 @@ struct WorldCell {
     shape: PrismShape,
     energized: bool,
     has_collider: bool,
-    /// Instante (Time::elapsed_secs) em que a célula acendeu.
     lit_at: f32,
-    /// Número do passo da onda em que acendeu (define a cor).
     wave_step: u32,
 }
 
@@ -73,16 +65,11 @@ impl WorldCell {
 #[derive(Resource, Default)]
 struct VoxelWorld {
     cells: HashMap<IVec3, WorldCell>,
-    /// Anel atual da Onda de Energia (flood fill em camadas).
     frontier: Vec<IVec3>,
-    /// Células vizinhas da onda que ainda estão fora do alcance do jogador.
     pending: HashSet<IVec3>,
     visited: HashSet<IVec3>,
-    /// Células acesas recentemente (brilho de flash em andamento).
     flashing: Vec<IVec3>,
-    /// Faixa de vértices [início, fim) de cada célula dentro da malha única.
     ranges: HashMap<IVec3, (usize, usize)>,
-    /// Sombreamento fixo por vértice (calculado uma vez ao montar a malha).
     shades: Vec<f32>,
     wave_step: u32,
     wave_timer: f32,
@@ -93,7 +80,6 @@ struct VoxelWorld {
 }
 
 impl VoxelWorld {
-    /// Acende uma célula (se existir e ainda estiver dormente).
     fn energize(&mut self, pos: IVec3, now: f32) -> bool {
         let step = self.wave_step;
         if let Some(cell) = self.cells.get_mut(&pos) {
@@ -114,7 +100,6 @@ impl VoxelWorld {
 #[derive(Resource)]
 struct WorldMeshHandle(Handle<Mesh>);
 
-/// Colliders prontos (um por formato) para evitar recalcular o convex hull a cada célula.
 #[derive(Resource)]
 struct PrismColliders {
     full: Collider,
@@ -238,7 +223,7 @@ fn main() {
 }
 
 // ---------------------------------------------------------------------------
-// Cena: céu, névoa, câmera e jogador
+// Cena
 // ---------------------------------------------------------------------------
 
 fn setup_scene(
@@ -246,7 +231,6 @@ fn setup_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Luz simples SEM sombras (só afeta o jogador; o mundo é unlit).
     commands.spawn((
         DirectionalLight {
             illuminance: 9_000.0,
@@ -256,7 +240,6 @@ fn setup_scene(
         Transform::from_xyz(15.0, 25.0, 15.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    // Câmera: sem MSAA, sem tonemapping, sem dither, com névoa de horizonte.
     commands.spawn((
         WorldCamera,
         Camera3d::default(),
@@ -275,13 +258,11 @@ fn setup_scene(
                 start: 22.0,
                 end: 70.0,
             },
-            ..default()
         },
         Transform::from_translation(CAMERA_OFFSET + Vec3::new(0.5, 4.0, 0.5))
             .looking_at(Vec3::new(0.5, 4.0, -3.0), Vec3::Y),
     ));
 
-    // Jogador
     commands.spawn((
         Player,
         RigidBody::Dynamic,
@@ -307,8 +288,6 @@ fn generate_terrain(mut world: ResMut<VoxelWorld>) {
 
     for x in -GROUND_RADIUS..=GROUND_RADIUS {
         for z in -GROUND_RADIUS..=GROUND_RADIUS {
-            // Planície (altura 0) com um platô (altura 1) entre x = -4 e x = 6,
-            // com rampa de subida em x = -4 e rampa de descida em x = 6.
             let height = if (-4..=6).contains(&x) { 1 } else { 0 };
 
             for y in 0..height {
@@ -328,14 +307,16 @@ fn generate_terrain(mut world: ResMut<VoxelWorld>) {
                 PrismShape::FullCube
             };
 
-            world
-                .cells
-                .insert(IVec3::new(x, height, z), WorldCell::dormant(shape));
+            world.cells.insert(
+                IVec3::new(x, height, z),
+                WorldCell::dormant(shape),
+            );
         }
     }
 }
+
 // ---------------------------------------------------------------------------
-// Malha única do mundo (geometria estática + cores de vértice dinâmicas)
+// Malha única
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -352,6 +333,7 @@ impl MeshData {
         let light = Vec3::new(0.35, 0.85, 0.40).normalize();
         let shade = (0.42 + 0.58 * normal.dot(light).max(0.0)) * factor;
         let base = self.positions.len() as u32;
+
         self.positions
             .extend_from_slice(&[a.to_array(), b.to_array(), c.to_array()]);
         self.normals.extend_from_slice(&[normal.to_array(); 3]);
@@ -372,8 +354,6 @@ fn is_full(cells: &HashMap<IVec3, WorldCell>, pos: IVec3) -> bool {
         .map_or(false, |c| c.shape == PrismShape::FullCube)
 }
 
-/// Gera a geometria de uma célula com Face Culling (omite faces coladas em cubos cheios).
-/// FullCube = Metade A (x >= z) + Metade B (x < z), divididas pela diagonal.
 fn append_cell(
     cells: &HashMap<IVec3, WorldCell>,
     pos: IVec3,
@@ -466,7 +446,6 @@ fn append_cell(
     }
 }
 
-/// Cor (RGB linear) de uma célula. Dormente = escuro; energizada = cor da onda + flash.
 fn cell_tint(cell: &WorldCell, now: f32) -> [f32; 3] {
     if !cell.energized {
         return [0.045, 0.060, 0.110];
@@ -481,6 +460,7 @@ fn cell_tint(cell: &WorldCell, now: f32) -> [f32; 3] {
 
     let mix = 0.75 * f;
     let gain = 1.0 + 0.7 * f;
+
     [
         (base.red + (1.0 - base.red) * mix) * gain,
         (base.green + (1.0 - base.green) * mix) * gain,
@@ -503,19 +483,26 @@ fn build_world_mesh(
         let start = data.positions.len();
         append_cell(&world.cells, pos, cell.shape, &mut data);
         let end = data.positions.len();
+
         if end > start {
             ranges.insert(pos, (start, end));
         }
     }
 
-    // Cores iniciais: todos os prismas começam dormentes (escuros).
-    let mut colors: Vec<[f32; 4]> = vec![[0.0, 0.0, 0.0, 1.0]; data.positions.len()];
+    let mut colors: Vec<[f32; 4]> =
+        vec![[0.0, 0.0, 0.0, 1.0]; data.positions.len()];
+
     for (&pos, &(start, end)) in ranges.iter() {
         if let Some(cell) = world.cells.get(&pos) {
             let tint = cell_tint(cell, 0.0);
             for v in start..end {
                 let s = data.shades[v];
-                colors[v] = [tint[0] * s, tint[1] * s, tint[2] * s, 1.0];
+                colors[v] = [
+                    tint[0] * s,
+                    tint[1] * s,
+                    tint[2] * s,
+                    1.0,
+                ];
             }
         }
     }
@@ -524,6 +511,7 @@ fn build_world_mesh(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
+
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, data.positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
@@ -534,6 +522,7 @@ fn build_world_mesh(
 
     let handle = meshes.add(mesh);
     commands.insert_resource(WorldMeshHandle(handle.clone()));
+
     commands.spawn((
         WorldMeshEntity,
         Mesh3d(handle),
@@ -551,7 +540,11 @@ fn build_world_mesh(
 // ---------------------------------------------------------------------------
 
 fn grid_of(p: Vec3) -> IVec3 {
-    IVec3::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32)
+    IVec3::new(
+        p.x.floor() as i32,
+        p.y.floor() as i32,
+        p.z.floor() as i32,
+    )
 }
 
 fn in_wave_range(cell: IVec3, center: IVec3) -> bool {
@@ -566,6 +559,7 @@ fn update_energy_wave(
     player_query: Query<&Transform, With<Player>>,
 ) {
     let world = &mut *world;
+
     let Ok(player_tf) = player_query.get_single() else {
         return;
     };
@@ -573,16 +567,18 @@ fn update_energy_wave(
     let now = time.elapsed_secs();
     let pg = grid_of(player_tf.translation);
 
-    // Bolha de Presença: acende na hora tudo ao redor do jogador (só quando ele troca de célula).
     if world.last_presence != Some(pg) {
         world.last_presence = Some(pg);
+
         for dx in -PRESENCE_RADIUS..=PRESENCE_RADIUS {
             for dz in -PRESENCE_RADIUS..=PRESENCE_RADIUS {
                 for dy in -PRESENCE_RADIUS_Y..=PRESENCE_RADIUS_Y {
                     let pos = pg + IVec3::new(dx, dy, dz);
+
                     if world.cells.contains_key(&pos) {
                         world.energize(pos, now);
                         world.pending.remove(&pos);
+
                         if world.visited.insert(pos) {
                             world.frontier.push(pos);
                         }
@@ -592,16 +588,18 @@ fn update_energy_wave(
         }
     }
 
-    // Onda de Energia: um anel por passo de tempo.
     world.wave_timer += time.delta_secs();
+
     if world.wave_timer < WAVE_STEP_SECONDS {
         return;
     }
+
     world.wave_timer = 0.0;
 
     if world.frontier.is_empty() && world.pending.is_empty() {
         return;
     }
+
     world.wave_step += 1;
 
     const NEIGHBORS: [IVec3; 10] = [
@@ -625,9 +623,11 @@ fn update_energy_wave(
 
         for offset in NEIGHBORS {
             let n = pos + offset;
+
             if !world.cells.contains_key(&n) || world.visited.contains(&n) {
                 continue;
             }
+
             if in_wave_range(n, pg) {
                 world.visited.insert(n);
                 next.push(n);
@@ -637,15 +637,16 @@ fn update_energy_wave(
         }
     }
 
-    // Células que estavam fora de alcance e agora o jogador chegou perto.
     let ready: Vec<IVec3> = world
         .pending
         .iter()
         .copied()
         .filter(|p| in_wave_range(*p, pg))
         .collect();
+
     for p in ready {
         world.pending.remove(&p);
+
         if world.visited.insert(p) {
             next.push(p);
         }
@@ -653,8 +654,9 @@ fn update_energy_wave(
 
     world.frontier = next;
 }
+
 // ---------------------------------------------------------------------------
-// Colliders só dentro da Bolha de Presença
+// Colliders
 // ---------------------------------------------------------------------------
 
 fn update_presence_colliders(
@@ -666,21 +668,29 @@ fn update_presence_colliders(
     mut last_grid: Local<Option<IVec3>>,
 ) {
     let world = &mut *world;
+
     let Ok(player_tf) = player_query.get_single() else {
         return;
     };
 
     let pg = grid_of(player_tf.translation);
+
     if *last_grid == Some(pg) && !world.collider_dirty {
         return;
     }
+
     *last_grid = Some(pg);
     world.collider_dirty = false;
 
     for (entity, cell_col) in &existing {
         let dist = (cell_col.0 - pg).abs();
-        if dist.x > PRESENCE_RADIUS || dist.y > PRESENCE_RADIUS_Y || dist.z > PRESENCE_RADIUS {
+
+        if dist.x > PRESENCE_RADIUS
+            || dist.y > PRESENCE_RADIUS_Y
+            || dist.z > PRESENCE_RADIUS
+        {
             commands.entity(entity).despawn();
+
             if let Some(cell) = world.cells.get_mut(&cell_col.0) {
                 cell.has_collider = false;
             }
@@ -691,327 +701,9 @@ fn update_presence_colliders(
         for dy in -PRESENCE_RADIUS_Y..=PRESENCE_RADIUS_Y {
             for dz in -PRESENCE_RADIUS..=PRESENCE_RADIUS {
                 let pos = pg + IVec3::new(dx, dy, dz);
+
                 if let Some(cell) = world.cells.get_mut(&pos) {
                     if cell.energized && !cell.has_collider {
                         cell.has_collider = true;
-                        commands.spawn((
-                            CellColliderEntity(pos),
-                            RigidBody::Static,
-                            prism_colliders.get(cell.shape),
-                            Transform::from_translation(pos.as_vec3()),
-                        ));
-                    }
-                }
-            }
-        }
-    }
-}
 
-// ---------------------------------------------------------------------------
-// Atualização das cores (só vértices das células em flash, ~15 Hz)
-// ---------------------------------------------------------------------------
-
-fn update_cell_colors(
-    time: Res<Time>,
-    mut world: ResMut<VoxelWorld>,
-    mesh_handle: Option<Res<WorldMeshHandle>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    let world = &mut *world;
-    let Some(mesh_handle) = mesh_handle else {
-        return;
-    };
-
-    if world.flashing.is_empty() {
-        world.color_timer = 0.0;
-        return;
-    }
-
-    world.color_timer += time.delta_secs();
-    if world.color_timer < COLOR_UPDATE_SECONDS {
-        return;
-    }
-    world.color_timer = 0.0;
-
-    let Some(mesh) = meshes.get_mut(&mesh_handle.0) else {
-        return;
-    };
-    let Some(VertexAttributeValues::Float32x4(colors)) =
-        mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR)
-    else {
-        return;
-    };
-
-    let now = time.elapsed_secs();
-    let flashing = std::mem::take(&mut world.flashing);
-    let mut still_flashing: Vec<IVec3> = Vec::with_capacity(flashing.len());
-
-    for pos in flashing {
-        let Some(cell) = world.cells.get(&pos) else {
-            continue;
-        };
-        if let Some(&(start, end)) = world.ranges.get(&pos) {
-            let tint = cell_tint(cell, now);
-            for v in start..end {
-                let s = world.shades[v];
-                colors[v] = [tint[0] * s, tint[1] * s, tint[2] * s, 1.0];
-            }
-        }
-        if now - cell.lit_at < FLASH_SECONDS {
-            still_flashing.push(pos);
-        }
-    }
-
-    world.flashing = still_flashing;
-}
-
-// ---------------------------------------------------------------------------
-// Câmera
-// ---------------------------------------------------------------------------
-
-fn camera_follow(
-    time: Res<Time>,
-    rig: Res<CameraRig>,
-    player_query: Query<&Transform, (With<Player>, Without<WorldCamera>)>,
-    mut camera_query: Query<&mut Transform, (With<WorldCamera>, Without<Player>)>,
-) {
-    let Ok(player_tf) = player_query.get_single() else {
-        return;
-    };
-    let Ok(mut cam_tf) = camera_query.get_single_mut() else {
-        return;
-    };
-
-    let rot = Quat::from_rotation_y(rig.yaw);
-    let target = player_tf.translation;
-    let desired = target + rot * CAMERA_OFFSET;
-
-    let k = 1.0 - (-10.0 * time.delta_secs()).exp();
-    cam_tf.translation = cam_tf.translation.lerp(desired, k);
-
-    let look_at = target + Vec3::new(0.0, 0.5, 0.0) + rot * Vec3::new(0.0, 0.0, -3.0);
-    cam_tf.look_at(look_at, Vec3::Y);
-}
-
-// ---------------------------------------------------------------------------
-// Controles de toque (Bevy UI) + teclado
-// ---------------------------------------------------------------------------
-
-fn spawn_touch_button(
-    parent: &mut ChildBuilder,
-    action: TouchAction,
-    label: &str,
-    node: Node,
-    color: Color,
-) {
-    parent
-        .spawn((Button, action, node, BackgroundColor(color)))
-        .with_children(|btn| {
-            btn.spawn((
-                Text::new(label),
-                TextFont {
-                    font_size: 22.0,
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-            ));
-        });
-}
-
-fn button_node(left: Option<f32>, right: Option<f32>, bottom: f32, width: f32, height: f32) -> Node {
-    Node {
-        position_type: PositionType::Absolute,
-        left: left.map_or(Val::Auto, Val::Px),
-        right: right.map_or(Val::Auto, Val::Px),
-        bottom: Val::Px(bottom),
-        width: Val::Px(width),
-        height: Val::Px(height),
-        justify_content: JustifyContent::Center,
-        align_items: AlignItems::Center,
-        ..default()
-    }
-}
-
-fn button_idle_color(action: TouchAction) -> Color {
-    match action {
-        TouchAction::Jump => Color::srgba(0.2, 0.85, 0.6, 0.45),
-        TouchAction::CamLeft | TouchAction::CamRight => Color::srgba(0.3, 0.5, 1.0, 0.40),
-        _ => Color::srgba(1.0, 1.0, 1.0, 0.28),
-    }
-}
-
-fn setup_touch_ui(mut commands: Commands) {
-    commands
-        .spawn(Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        })
-        .with_children(|root| {
-            // HUD (FPS e prismas acesos)
-            root.spawn((
-                HudText,
-                Text::new("FPS --"),
-                TextFont {
-                    font_size: 18.0,
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: Val::Px(10.0),
-                    top: Val::Px(8.0),
-                    ..default()
-                },
-            ));
-
-            // Movimento (esquerda)
-            spawn_touch_button(
-                root,
-                TouchAction::Forward,
-                "^",
-                button_node(Some(92.0), None, 156.0, 64.0, 64.0),
-                button_idle_color(TouchAction::Forward),
-            );
-            spawn_touch_button(
-                root,
-                TouchAction::Backward,
-                "v",
-                button_node(Some(92.0), None, 20.0, 64.0, 64.0),
-                button_idle_color(TouchAction::Backward),
-            );
-            spawn_touch_button(
-                root,
-                TouchAction::Left,
-                "<",
-                button_node(Some(20.0), None, 88.0, 64.0, 64.0),
-                button_idle_color(TouchAction::Left),
-            );
-            spawn_touch_button(
-                root,
-                TouchAction::Right,
-                ">",
-                button_node(Some(164.0), None, 88.0, 64.0, 64.0),
-                button_idle_color(TouchAction::Right),
-            );
-
-            // Pular (direita)
-            spawn_touch_button(
-                root,
-                TouchAction::Jump,
-                "PULAR",
-                button_node(None, Some(24.0), 50.0, 110.0, 74.0),
-                button_idle_color(TouchAction::Jump),
-            );
-
-            // Câmera (direita, acima do pulo)
-            spawn_touch_button(
-                root,
-                TouchAction::CamLeft,
-                "C<",
-                button_node(None, Some(82.0), 146.0, 52.0, 56.0),
-                button_idle_color(TouchAction::CamLeft),
-            );
-            spawn_touch_button(
-                root,
-                TouchAction::CamRight,
-                "C>",
-                button_node(None, Some(24.0), 146.0, 52.0, 56.0),
-                button_idle_color(TouchAction::CamRight),
-            );
-        });
-}
-fn player_input(
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut rig: ResMut<CameraRig>,
-    mut buttons: Query<(&Interaction, &TouchAction, &mut BackgroundColor), With<Button>>,
-    mut players: Query<&mut LinearVelocity, With<Player>>,
-) {
-    let Ok(mut vel) = players.get_single_mut() else {
-        return;
-    };
-
-    let mut dir = Vec3::ZERO;
-    let mut yaw_input = 0.0_f32;
-    let mut jump_pressed = keys.just_pressed(KeyCode::Space);
-
-    if keys.pressed(KeyCode::KeyW) {
-        dir.z -= 1.0;
-    }
-    if keys.pressed(KeyCode::KeyS) {
-        dir.z += 1.0;
-    }
-    if keys.pressed(KeyCode::KeyA) {
-        dir.x -= 1.0;
-    }
-    if keys.pressed(KeyCode::KeyD) {
-        dir.x += 1.0;
-    }
-    if keys.pressed(KeyCode::KeyQ) {
-        yaw_input -= 1.0;
-    }
-    if keys.pressed(KeyCode::KeyE) {
-        yaw_input += 1.0;
-    }
-
-    for (interaction, action, mut bg) in &mut buttons {
-        let pressed = *interaction == Interaction::Pressed;
-        if pressed {
-            match action {
-                TouchAction::Forward => dir.z -= 1.0,
-                TouchAction::Backward => dir.z += 1.0,
-                TouchAction::Left => dir.x -= 1.0,
-                TouchAction::Right => dir.x += 1.0,
-                TouchAction::Jump => jump_pressed = true,
-                TouchAction::CamLeft => yaw_input -= 1.0,
-                TouchAction::CamRight => yaw_input += 1.0,
-            }
-        }
-
-        let wanted = if pressed {
-            Color::srgba(1.0, 1.0, 1.0, 0.60)
-        } else {
-            button_idle_color(*action)
-        };
-        if bg.0 != wanted {
-            bg.0 = wanted;
-        }
-    }
-
-    rig.yaw += yaw_input * CAMERA_TURN_SPEED * time.delta_secs();
-
-    // O movimento é relativo à direção da câmera.
-    let world_dir = Quat::from_rotation_y(rig.yaw) * dir;
-    let move_vec = world_dir.normalize_or_zero() * 5.0;
-    vel.x = move_vec.x;
-    vel.z = move_vec.z;
-
-    if jump_pressed && vel.y.abs() < 0.1 {
-        vel.y = 6.5;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// HUD
-// ---------------------------------------------------------------------------
-
-fn update_hud(
-    time: Res<Time>,
-    world: Res<VoxelWorld>,
-    mut hud: Query<&mut Text, With<HudText>>,
-    mut acc: Local<(f32, u32)>,
-) {
-    acc.0 += time.delta_secs();
-    acc.1 += 1;
-    if acc.0 < 0.5 {
-        return;
-    }
-    let fps = acc.1 as f32 / acc.0;
-    acc.0 = 0.0;
-    acc.1 = 0;
-
-    for mut text in &mut hud {
-        text.0 = format!("FPS {:.0}  |  acesos {}/{}", fps, world.lit_count, world.cells.len());
-    }
-}
+         
