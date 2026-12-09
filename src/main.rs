@@ -30,6 +30,10 @@ const WAVE_RANGE: i32 = 16;
 const FLASH_SECONDS: f32 = 1.2;
 /// Intervalo mínimo (segundos) entre atualizações de cor na malha (~15 Hz).
 const COLOR_UPDATE_SECONDS: f32 = 0.066;
+/// TESTE DE DESEMPENHO (A/B) — atualização dinâmica das cores da malha.
+/// `true`  = Teste A: comportamento original.
+/// `false` = Teste B: desativa as atualizações dinâmicas das cores.
+const DYNAMIC_COLOR_UPDATES: bool = true;
 /// Distância da câmera em relação ao jogador (antes de aplicar a rotação).
 const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 9.0, 14.0);
 /// Velocidade de rotação da câmera pelos botões (rad/s).
