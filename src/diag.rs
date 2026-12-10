@@ -109,7 +109,7 @@ struct ProbeStat {
     total_work: u32,
     snap_wave_step: u32,
     snap_presence: Option<IVec3>,
-    snap_flashing: usize,
+    snap_mesh_updates: u64,
     snap_dirty: bool,
 }
 
@@ -220,7 +220,7 @@ impl Metrics {
         let p = &mut self.probes[kind as usize];
         p.snap_wave_step = world.wave_step;
         p.snap_presence = world.last_presence;
-        p.snap_flashing = world.flashing.len();
+        p.snap_mesh_updates = world.mesh_color_updates;
         p.snap_dirty = world.collider_dirty;
         p.begin = Some(Instant::now());
     }
@@ -245,8 +245,8 @@ impl Metrics {
                 Probe::Colliders => {
                     grid.is_some() && (p.snap_dirty || self.collider_grid_seen != grid)
                 }
-                // Havia células em flash e o temporizador foi zerado = atualização feita.
-                Probe::Colors => p.snap_flashing > 0 && world.color_timer == 0.0,
+                // Atualização real da malha: o contador de `update_cell_colors` mudou.
+                Probe::Colors => world.mesh_color_updates != p.snap_mesh_updates,
             }
         };
 
