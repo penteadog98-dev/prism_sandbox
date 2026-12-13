@@ -1,8 +1,8 @@
-//! Instrumentação de diagnóstico (somente na branch "diagnostico").
+//! Instrumentação de diagnóstico.
 //!
-//! Este módulo SOMENTE mede. Não altera terreno, onda, colisores, física,
-//! geometria nem aparência do jogo: as funções originais do jogo continuam
-//! idênticas; aqui só são acrescentados "sistemas-sonda" antes e depois delas.
+//! Este módulo SOMENTE mede. Não altera terreno, colisores, física, geometria
+//! nem aparência do jogo: os sistemas do jogo continuam idênticos; aqui só são
+//! acrescentados "sistemas-sonda" antes e depois deles.
 //!
 //! Relógio: `bevy::utils::Instant` (no wasm32 é o `web_time`, baseado em
 //! `performance.now()`). O Chrome arredonda esse relógio (~0,1 ms), então
@@ -16,7 +16,8 @@ use bevy::utils::Instant;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-use crate::{grid_of, CellColliderEntity, Player, VoxelWorld};
+use crate::player::Player;
+use crate::{grid_of, CellColliderEntity, VoxelWorld};
 
 /// Quadros guardados para calcular o p95.
 const RING: usize = 120;
@@ -94,12 +95,10 @@ impl Acc {
 pub enum Probe {
     Terrain,
     Mesh,
-    Wave,
     Colliders,
-    Colors,
 }
 
-const PROBE_COUNT: usize = 5;
+const PROBE_COUNT: usize = 3;
 
 #[derive(Default)]
 struct ProbeStat {
@@ -107,10 +106,6 @@ struct ProbeStat {
     /// Só chamadas em que houve trabalho de fato.
     work: Acc,
     total_work: u32,
-    snap_wave_step: u32,
-    snap_presence: Option<IVec3>,
-    snap_mesh_updates: u64,
-    snap_dirty: bool,
 }
 
 /// Um segundo de execução (contado a partir do main()).
@@ -119,11 +114,9 @@ struct Bucket {
     frames: u32,
     sum_ms: f32,
     max_ms: f32,
-    wave_ms: f32,
     coll_ms: f32,
-    color_ms: f32,
     rend_max_ms: f32,
-    lit: usize,
+    colliders: usize,
 }
 
 #[derive(Resource)]
@@ -216,13 +209,8 @@ impl Metrics {
 
     // ----- sondas ---------------------------------------------------------
 
-    fn probe_begin_impl(&mut self, kind: Probe, world: &VoxelWorld) {
-        let p = &mut self.probes[kind as usize];
-        p.snap_wave_step = world.wave_step;
-        p.snap_presence = world.last_presence;
-        p.snap_mesh_updates = world.mesh_color_updates;
-        p.snap_dirty = world.collider_dirty;
-        p.begin = Some(Instant::now());
+    fn probe_begin_impl(&mut self, kind: Probe) {
+        self.probes[kind as usize].begin = Some(Instant::now());
     }
 
     fn probe_end_impl(&mut self, kind: Probe, world: &VoxelWorld, grid: Option<IVec3>) {
@@ -233,23 +221,6 @@ impl Metrics {
         };
         let ms = ms_between(end, begin);
 
-        let work = {
-            let p = &self.probes[idx];
-            match kind {
-                Probe::Terrain | Probe::Mesh => true,
-                // Passo da onda executado ou Bolha de Presença recalculada.
-                Probe::Wave => {
-                    world.wave_step != p.snap_wave_step || world.last_presence != p.snap_presence
-                }
-                // Espelha a condição de saída antecipada do próprio sistema.
-                Probe::Colliders => {
-                    grid.is_some() && (p.snap_dirty || self.collider_grid_seen != grid)
-                }
-                // Atualização real da malha: o contador de `update_cell_colors` mudou.
-                Probe::Colors => world.mesh_color_updates != p.snap_mesh_updates,
-            }
-        };
-
         match kind {
             Probe::Terrain => {
                 self.terrain_ms = Some(ms);
@@ -257,23 +228,18 @@ impl Metrics {
             }
             Probe::Mesh => {
                 self.mesh_ms = Some(ms);
-                self.verts = world.shades.len();
+                self.verts = world.vertex_count;
             }
-            _ => {
-                if work {
+            Probe::Colliders => {
+                // Espelha a condição de saída antecipada do próprio sistema:
+                // só há trabalho quando o jogador troca de célula.
+                if grid.is_some() && self.collider_grid_seen != grid {
                     let stat = &mut self.probes[idx];
                     stat.work.add(ms);
                     stat.total_work += 1;
-                    if kind == Probe::Colliders {
-                        self.collider_grid_seen = grid;
-                    }
+                    self.collider_grid_seen = grid;
                     if let Some(b) = self.bucket_mut() {
-                        match kind {
-                            Probe::Wave => b.wave_ms += ms,
-                            Probe::Colliders => b.coll_ms += ms,
-                            Probe::Colors => b.color_ms += ms,
-                            _ => {}
-                        }
+                        b.coll_ms += ms;
                     }
                 }
             }
@@ -313,7 +279,7 @@ impl Metrics {
         }
     }
 
-    fn on_frame_end(&mut self, lit: usize, has_colliders: bool) {
+    fn on_frame_end(&mut self, collider_count: usize) {
         let now = Instant::now();
         if let Some(begin) = self.frame_begin.take() {
             self.cpu.add(ms_between(now, begin));
@@ -340,11 +306,11 @@ impl Metrics {
             }
         }
 
-        if self.ready_ms.is_none() && has_colliders {
+        if self.ready_ms.is_none() && collider_count > 0 {
             self.ready_ms = Some(ms_between(now, self.start));
         }
         if let Some(b) = self.bucket_mut() {
-            b.lit = lit;
+            b.colliders = collider_count;
         }
     }
 
@@ -373,7 +339,7 @@ impl Metrics {
         self.ticks_frames = 0;
     }
 
-    fn hud_text(&self, world: &VoxelWorld, collider_count: usize) -> String {
+    fn hud_text(&self, collider_count: usize) -> String {
         fn opt(v: Option<f32>) -> String {
             match v {
                 Some(x) => format!("{:.0}", x),
@@ -393,16 +359,14 @@ impl Metrics {
         } else {
             self.ticks_sum as f32 / self.ticks_frames as f32
         };
-        let wave = &self.probes[Probe::Wave as usize];
         let coll = &self.probes[Probe::Colliders as usize];
-        let color = &self.probes[Probe::Colors as usize];
         format!(
             "1o quad {}ms | pronto {}ms | terreno {}ms | malha {}ms\n\
              v{} tri{} cel{}\n\
              quad med {:.1} p95 {:.1} max {:.0} pior {:.0}\n\
              cpu {:.1}/{:.0} extr {} rend {}\n\
-             fixo {:.1}/{:.0} ({:.1}/q) onda {:.2}/{:.1} col {:.2}/{:.1} cor {:.2}/{:.1}\n\
-             front {} pend {} acesos {} colisores {} | n onda {} col {} cor {}",
+             fixo {:.1}/{:.0} ({:.1}/q) col {:.2}/{:.1}\n\
+             colisores {} | n col {}",
             opt(self.first_frame_ms),
             opt(self.ready_ms),
             opt(self.terrain_ms),
@@ -421,25 +385,16 @@ impl Metrics {
             self.fixed.avg(),
             self.fixed.max,
             ticks,
-            wave.work.avg(),
-            wave.work.max,
             coll.work.avg(),
             coll.work.max,
-            color.work.avg(),
-            color.work.max,
-            world.frontier.len(),
-            world.pending.len(),
-            world.lit_count,
             collider_count,
-            wave.total_work,
             coll.total_work,
-            color.total_work,
         )
     }
 
     fn table_text(&self) -> String {
         let mut s = String::with_capacity(900);
-        s.push_str("s fps med max onda colid cor rend acesos\n");
+        s.push_str("s fps med max colid rend colis\n");
         for (i, b) in self.buckets.iter().enumerate() {
             let med = if b.frames == 0 {
                 0.0
@@ -447,11 +402,11 @@ impl Metrics {
                 b.sum_ms / b.frames as f32
             };
             s.push_str(&format!(
-                "{:>2} {:>3} {:>3.0} {:>3.0} {:>4.0} {:>5.0} {:>3.0} {:>4.0} {:>6}\n",
-                i, b.frames, med, b.max_ms, b.wave_ms, b.coll_ms, b.color_ms, b.rend_max_ms, b.lit
+                "{:>2} {:>3} {:>3.0} {:>3.0} {:>5.0} {:>4.0} {:>5}\n",
+                i, b.frames, med, b.max_ms, b.coll_ms, b.rend_max_ms, b.colliders
             ));
         }
-        s.push_str("ms/quadro: med e max | onda,colid,cor = ms somados no segundo | rend = pior ms");
+        s.push_str("ms/quadro: med e max | colid = ms somados no segundo | rend = pior ms | colis = colisores");
         s
     }
 }
@@ -459,13 +414,9 @@ impl Metrics {
 // Sistemas-sonda (colocados em volta das funções originais do jogo)
 // ---------------------------------------------------------------------------
 
-pub fn probe_begin(
-    kind: Probe,
-) -> impl FnMut(ResMut<Metrics>, Res<VoxelWorld>, Query<&Transform, With<Player>>) {
-    move |mut m: ResMut<Metrics>,
-          world: Res<VoxelWorld>,
-          _players: Query<&Transform, With<Player>>| {
-        m.probe_begin_impl(kind, &world);
+pub fn probe_begin(kind: Probe) -> impl FnMut(ResMut<Metrics>) {
+    move |mut m: ResMut<Metrics>| {
+        m.probe_begin_impl(kind);
     }
 }
 
@@ -491,13 +442,8 @@ fn frame_begin(mut m: ResMut<Metrics>) {
     m.on_frame_begin();
 }
 
-fn frame_end(
-    mut m: ResMut<Metrics>,
-    world: Res<VoxelWorld>,
-    colliders: Query<(), With<CellColliderEntity>>,
-) {
-    let has_colliders = !colliders.is_empty();
-    m.on_frame_end(world.lit_count, has_colliders);
+fn frame_end(mut m: ResMut<Metrics>, colliders: Query<(), With<CellColliderEntity>>) {
+    m.on_frame_end(colliders.iter().count());
 }
 
 fn fixed_begin(mut m: ResMut<Metrics>) {
@@ -645,7 +591,6 @@ fn diag_toggle(
 
 fn update_diag_hud(
     mut m: ResMut<Metrics>,
-    world: Res<VoxelWorld>,
     colliders: Query<(), With<CellColliderEntity>>,
     mut hud: Query<&mut Text, (With<DiagText>, Without<DiagTable>)>,
     mut table: Query<&mut Text, (With<DiagTable>, Without<DiagText>)>,
@@ -655,7 +600,7 @@ fn update_diag_hud(
     }
     m.hud_last_ms = m.now_ms;
 
-    let text = m.hud_text(&world, colliders.iter().count());
+    let text = m.hud_text(colliders.iter().count());
     for mut t in &mut hud {
         t.0 = text.clone();
     }
