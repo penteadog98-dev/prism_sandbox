@@ -523,6 +523,49 @@ pub mod cell_geometry {
             v
         }
 
+#[test]
+fn square_faces_follow_the_floor_and_wall_rules() {
+    for cell in all_cells() {
+        let squares: Vec<&Face> = cell
+            .faces()
+            .iter()
+            .filter(|face| face.kind == FaceKind::Square)
+            .collect();
+
+        assert_eq!(squares.len(), 2);
+
+        match cell.placement() {
+            // Floor/teto: as duas faces quadradas ficam nas laterais.
+            Placement::Floor => {
+                for face in squares {
+                    assert_eq!(face.normal[1], 0);
+                    assert!(axis_of(face.normal).is_some());
+                }
+            }
+
+            // Paredes: uma face quadrada fica vertical e a outra lateral.
+            Placement::Wall => {
+                let vertical = squares
+                    .iter()
+                    .filter(|face| face.normal[0] == 0 && face.normal[2] == 0)
+                    .count();
+
+                let lateral = squares
+                    .iter()
+                    .filter(|face| face.normal[1] == 0)
+                    .count();
+
+                assert_eq!(vertical, 1);
+                assert_eq!(lateral, 1);
+
+                for face in squares {
+                    assert!(axis_of(face.normal).is_some());
+                }
+            }
+        }
+    }
+}
+
         /// Percorre o reticulado de pontos em unidades de 1/scale, com uma
         /// margem de `margin` unidades internas além do Block em cada lado.
         fn for_each_point(scale: i64, margin: i64, mut f: impl FnMut([i64; 3])) {
