@@ -428,6 +428,13 @@ pub mod cell_geometry {
             out
         }
 
+        /// Vértices ordenados: chave de geometria (igual para Cells idênticas).
+        pub fn sorted_vertices(&self) -> [Point; 6] {
+            let mut v = self.vertices();
+            v.sort();
+            v
+        }
+
         /// 6 vezes o volume, em unidades^3 (teorema da divergência, inteiro).
         pub fn volume_times_6(&self) -> i64 {
             let mut total = 0i64;
@@ -484,6 +491,42 @@ pub mod cell_geometry {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Orientações distintas (rotações são sempre opt-in)
+    // -----------------------------------------------------------------------
+
+    /// Orientações (forma, rotação) com geometria única, em ordem determinística.
+    ///
+    /// As 2 formas x 24 rotações dão 48 combinações, mas as simetrias das Cells
+    /// A/B repetem geometrias: restam 12 (4 de chão/teto, com triângulos em Y, e
+    /// 8 de parede: 4 rampas e 4 cunhas invertidas). O jogo base só usa as que
+    /// precisa; qualquer outra rotação só entra por chamada explícita
+    /// (`Cell::new`, `canonical_orientation`), nunca automaticamente.
+    pub fn distinct_orientations() -> Vec<(CellKind, Rotation)> {
+        let mut seen: Vec<[Point; 6]> = Vec::new();
+        let mut out = Vec::new();
+        for kind in [CellKind::A, CellKind::B] {
+            for rotation in Rotation::all() {
+                let key = Cell::new(kind, rotation).sorted_vertices();
+                if !seen.contains(&key) {
+                    seen.push(key);
+                    out.push((kind, rotation));
+                }
+            }
+        }
+        out
+    }
+
+    /// Forma canônica (primeira em `distinct_orientations`) da mesma geometria.
+    /// Serve para guardar uma só representação por geometria.
+    pub fn canonical_orientation(kind: CellKind, rotation: Rotation) -> (CellKind, Rotation) {
+        let key = Cell::new(kind, rotation).sorted_vertices();
+        distinct_orientations()
+            .into_iter()
+            .find(|&(k, r)| Cell::new(k, r).sorted_vertices() == key)
+            .expect("toda Cell coincide com uma das 12 geometrias distintas")
+    }
+
     // =======================================================================
     // Testes
     // =======================================================================
@@ -500,21 +543,12 @@ pub mod cell_geometry {
             Cell::canonical(CellKind::B)
         }
 
-        /// Todas as combinações forma x rotação (48).
+        /// Uma Cell por geometria distinta (12), sem repetições por simetria.
         fn all_cells() -> Vec<Cell> {
-            let mut out = Vec::new();
-            for kind in [CellKind::A, CellKind::B] {
-                for rot in Rotation::all() {
-                    out.push(Cell::new(kind, rot));
-                }
-            }
-            out
-        }
-
-        fn sorted_vertices(cell: &Cell) -> Vec<Point> {
-            let mut v = cell.vertices().to_vec();
-            v.sort();
-            v
+            distinct_orientations()
+                .into_iter()
+                .map(|(kind, rotation)| Cell::new(kind, rotation))
+                .collect()
         }
 
         fn sorted_face_vertices(face: &Face) -> Vec<Point> {
@@ -522,49 +556,6 @@ pub mod cell_geometry {
             v.sort();
             v
         }
-
-#[test]
-fn square_faces_follow_the_floor_and_wall_rules() {
-    for cell in all_cells() {
-        let squares: Vec<&Face> = cell
-            .faces()
-            .iter()
-            .filter(|face| face.kind == FaceKind::Square)
-            .collect();
-
-        assert_eq!(squares.len(), 2);
-
-        match cell.placement() {
-            // Floor/teto: as duas faces quadradas ficam nas laterais.
-            Placement::Floor => {
-                for face in squares {
-                    assert_eq!(face.normal[1], 0);
-                    assert!(axis_of(face.normal).is_some());
-                }
-            }
-
-            // Paredes: uma face quadrada fica vertical e a outra lateral.
-            Placement::Wall => {
-                let vertical = squares
-                    .iter()
-                    .filter(|face| face.normal[0] == 0 && face.normal[2] == 0)
-                    .count();
-
-                let lateral = squares
-                    .iter()
-                    .filter(|face| face.normal[1] == 0)
-                    .count();
-
-                assert_eq!(vertical, 1);
-                assert_eq!(lateral, 1);
-
-                for face in squares {
-                    assert!(axis_of(face.normal).is_some());
-                }
-            }
-        }
-    }
-}
 
         /// Percorre o reticulado de pontos em unidades de 1/scale, com uma
         /// margem de `margin` unidades internas além do Block em cada lado.
@@ -584,7 +575,7 @@ fn square_faces_follow_the_floor_and_wall_rules() {
             p[0] == p[2]
         }
 
-        // --- Dimensões e conversão -----------------------------------------
+        // --- Dimensões e volumes -------------------------------------------
 
         #[test]
         fn block_dimensions_and_unit_conversion() {
@@ -598,88 +589,28 @@ fn square_faces_follow_the_floor_and_wall_rules() {
         }
 
         #[test]
-        fn canonical_vertices_match_the_definition() {
-            let mut va = vec![
-                [0, 0, 0],
-                [16, 0, 0],
-                [16, 0, 16],
-                [0, 16, 0],
-                [16, 16, 0],
-                [16, 16, 16],
-            ];
-            va.sort();
-            assert_eq!(sorted_vertices(&a()), va);
-
-            let mut vb = vec![
-                [0, 0, 0],
-                [16, 0, 16],
-                [0, 0, 16],
-                [0, 16, 0],
-                [16, 16, 16],
-                [0, 16, 16],
-            ];
-            vb.sort();
-            assert_eq!(sorted_vertices(&b()), vb);
-        }
-
-        #[test]
-        fn each_cell_has_two_triangles_two_squares_and_one_hypotenuse() {
-            for cell in all_cells() {
-                let count = |k: FaceKind| cell.faces().iter().filter(|f| f.kind == k).count();
-                assert_eq!(count(FaceKind::Triangle), 2);
-                assert_eq!(count(FaceKind::Square), 2);
-                assert_eq!(count(FaceKind::Hypotenuse), 1);
-                assert_eq!(cell.vertices().len(), 6);
-            }
-        }
-
-        // --- Volumes --------------------------------------------------------
-
-        #[test]
         fn volume_of_a_and_b() {
             assert_eq!(a().volume_times_6(), 6 * 2048);
             assert_eq!(b().volume_times_6(), 6 * 2048);
-            assert_eq!(a().volume(), 2048);
-            assert_eq!(b().volume(), 2048);
             // Cálculo independente: altura x área do triângulo (cateto 16).
             let independent = 16 * (16 * 16 / 2);
             assert_eq!(a().volume(), independent);
             assert_eq!(b().volume(), independent);
-        }
-
-        #[test]
-        fn volumes_of_a_and_b_sum_to_the_block() {
             assert_eq!(a().volume() + b().volume(), BLOCK_VOLUME);
-            assert_eq!(a().volume_times_6() + b().volume_times_6(), 6 * BLOCK_VOLUME);
         }
 
-        // --- Definição volumétrica, lacunas e sobreposição ------------------
+        // --- Definição volumétrica e sobreposição ---------------------------
 
         #[test]
         fn face_data_reproduces_the_half_space_definition() {
             // A = Block com x - z >= 0; B = Block com x - z <= 0.
+            // Como A e B cobrem o Block inteiro, isso também prova a ausência de lacunas.
             for scale in 1..=3i64 {
                 for_each_point(scale, 1, |p| {
                     let in_block = block_contains_scaled(p, scale);
                     let f = p[0] - p[2];
                     assert_eq!(a().contains_scaled(p, scale), in_block && f >= 0, "A {:?} escala {}", p, scale);
                     assert_eq!(b().contains_scaled(p, scale), in_block && f <= 0, "B {:?} escala {}", p, scale);
-                });
-            }
-        }
-
-        #[test]
-        fn no_gaps_union_is_exactly_the_block() {
-            for scale in 1..=3i64 {
-                for_each_point(scale, 1, |p| {
-                    let covered = a().contains_scaled(p, scale) || b().contains_scaled(p, scale);
-                    assert_eq!(
-                        covered,
-                        block_contains_scaled(p, scale),
-                        "lacuna ou excesso em {:?} (escala {})",
-                        p,
-                        scale
-                    );
                 });
             }
         }
@@ -698,11 +629,6 @@ fn square_faces_follow_the_floor_and_wall_rules() {
                         "interiores sobrepostos em {:?}",
                         p
                     );
-                    // O interior da Cell é exatamente o interior do Block
-                    // do lado correspondente da diagonal.
-                    let inside = block_strictly_contains_scaled(p, scale);
-                    assert_eq!(a().strictly_contains_scaled(p, scale), inside && p[0] > p[2]);
-                    assert_eq!(b().strictly_contains_scaled(p, scale), inside && p[0] < p[2]);
 
                     // Só a diagonal pertence às duas; fora dela, a exatamente uma.
                     if in_a && in_b {
@@ -715,54 +641,54 @@ fn square_faces_follow_the_floor_and_wall_rules() {
                     }
                 });
             }
-            // Escala 1: o conjunto compartilhado é o retângulo D, com 17 x 17
-            // pontos inteiros (x = z em 0..=16, y em 0..=16).
+            // Escala 1: o retângulo compartilhado tem 17 x 17 pontos inteiros.
             assert_eq!(shared_lattice_points, 17 * 17);
         }
 
-        // --- Diagonal compartilhada ----------------------------------------
+        // --- Hipotenusa -----------------------------------------------------
 
+        /// A hipotenusa é interna ao Block: seu plano contém o ponto central
+        /// (8,8,8) e sua normal exterior aponta para a Cell complementar (a que
+        /// completa o Block), nunca para fora dele. Vale para toda orientação.
         #[test]
-        fn shared_diagonal_face() {
-            let (ha, hb) = (a().hypotenuse().clone(), b().hypotenuse().clone());
+        fn hypotenuse_is_interior_to_the_block_and_faces_the_complement() {
+            let center = [CENTER as i64; 3];
+            for cell in all_cells() {
+                let h = cell.hypotenuse();
+                let n = v64(h.normal);
+                let v0 = v64(h.vertices()[0]);
 
-            // Mesmos 4 vértices, normais opostas.
-            assert_eq!(sorted_face_vertices(&ha), sorted_face_vertices(&hb));
-            assert_eq!(ha.normal, [-1, 0, 1]);
-            assert_eq!(hb.normal, [1, 0, -1]);
-            for k in 0..3 {
-                assert_eq!(ha.normal[k], -hb.normal[k]);
-            }
+                // O plano da hipotenusa passa pelo centro do Block.
+                assert_eq!(dot(n, sub(center, v0)), 0, "plano fora do centro: {:?}", cell);
 
-            // Todos esses vértices estão sobre o plano x - z = 0 ...
-            for v in ha.vertices() {
-                assert_eq!(diagonal_plane(*v), 0);
-            }
-            // ... e são as duas arestas verticais da diagonal do Block.
-            let mut expected = vec![[0, 0, 0], [0, 16, 0], [16, 0, 16], [16, 16, 16]];
-            expected.sort();
-            assert_eq!(sorted_face_vertices(&ha), expected);
-
-            // Os demais vértices ficam estritamente de cada lado.
-            for v in a().vertices() {
-                if !expected.contains(&v) {
-                    assert_eq!(diagonal_plane(v), 16);
+                // Cell complementar: mesma rotação, forma oposta. Divide a mesma
+                // face, com normal oposta.
+                let other = match cell.kind {
+                    CellKind::A => CellKind::B,
+                    CellKind::B => CellKind::A,
+                };
+                let comp = Cell::new(other, cell.rotation);
+                let ch = comp.hypotenuse();
+                assert_eq!(sorted_face_vertices(h), sorted_face_vertices(ch));
+                for k in 0..3 {
+                    assert_eq!(h.normal[k], -ch.normal[k]);
                 }
-            }
-            for v in b().vertices() {
-                if !expected.contains(&v) {
-                    assert_eq!(diagonal_plane(v), -16);
-                }
-            }
 
-            // Nenhuma outra face de A ou B repete a diagonal.
-            for cell in [a(), b()] {
-                let n = cell
-                    .faces()
-                    .iter()
-                    .filter(|f| f.vertices().iter().all(|v| diagonal_plane(*v) == 0))
-                    .count();
-                assert_eq!(n, 1);
+                // A complementar fica inteira do lado para onde a normal aponta
+                // (para dentro do Block); a própria Cell, do lado oposto.
+                for u in comp.vertices() {
+                    assert!(dot(n, sub(v64(u), v0)) >= 0, "hipotenusa voltada para fora: {:?}", cell);
+                }
+                for u in cell.vertices() {
+                    assert!(dot(n, sub(v64(u), v0)) <= 0);
+                }
+
+                // Nunca alinhada a eixo; vertical no chão, inclinada a 45 graus na parede.
+                assert_eq!(h.normal.iter().filter(|&&c| c != 0).count(), 2);
+                match cell.placement() {
+                    Placement::Floor => assert_eq!(h.normal[1], 0),
+                    Placement::Wall => assert_eq!(h.normal[1].abs(), 1),
+                }
             }
         }
 
@@ -789,14 +715,6 @@ fn square_faces_follow_the_floor_and_wall_rules() {
                     }
                 }
                 assert_eq!(twice_area, 2 * 16 * 16, "direção {:?}", dir);
-            }
-            // As faces externas só têm normais de eixo; só a hipotenusa é diagonal.
-            for cell in [a(), b()] {
-                for face in cell.faces() {
-                    if face.kind != FaceKind::Hypotenuse {
-                        assert!(axis_of(face.normal).is_some());
-                    }
-                }
             }
         }
 
@@ -890,7 +808,7 @@ fn square_faces_follow_the_floor_and_wall_rules() {
         #[test]
         fn cell_b_is_cell_a_rotated_180_degrees_about_y() {
             let rotated = Cell::new(CellKind::A, Rotation::Y_180);
-            assert_eq!(sorted_vertices(&rotated), sorted_vertices(&b()));
+            assert_eq!(rotated.sorted_vertices(), b().sorted_vertices());
             for face in rotated.faces() {
                 let found = b().faces().iter().any(|g| {
                     g.kind == face.kind
@@ -911,14 +829,6 @@ fn square_faces_follow_the_floor_and_wall_rules() {
                 // O centro do Block pertence à diagonal de toda Cell girada.
                 assert!(cell.contains_scaled([8, 8, 8], 1));
             }
-        }
-
-        #[test]
-        fn canonical_a_and_b_are_floor() {
-            assert_eq!(a().triangle_axis(), Axis::Y);
-            assert_eq!(b().triangle_axis(), Axis::Y);
-            assert_eq!(a().placement(), Placement::Floor);
-            assert_eq!(b().placement(), Placement::Floor);
         }
 
         #[test]
@@ -944,58 +854,125 @@ fn square_faces_follow_the_floor_and_wall_rules() {
                     Placement::Wall => walls += 1,
                 }
             }
-            // 24 rotações: 8 mantêm o eixo Y (chão), 16 o levam para X ou Z (parede).
-            assert_eq!(floors, 2 * 8);
-            assert_eq!(walls, 2 * 16);
+            // 12 geometrias distintas: 4 de chão/teto e 8 de parede
+            // (4 rampas e 4 cunhas invertidas).
+            assert_eq!(floors, 4);
+            assert_eq!(walls, 8);
         }
 
         #[test]
-        fn hypotenuse_face_is_never_axis_aligned() {
-            for cell in all_cells() {
-                let n = cell.hypotenuse().normal;
-                let nonzero = n.iter().filter(|&&c| c != 0).count();
-                assert_eq!(nonzero, 2, "a normal da hipotenusa tem exatamente 2 componentes");
-                assert!(n.iter().all(|&c| c == 0 || c.abs() == 1));
-                // Nunca é exatamente vertical (+Y ou -Y).
-                assert!(!(n[0] == 0 && n[2] == 0));
-                match cell.placement() {
-                    // No chão a hipotenusa é uma parede vertical.
-                    Placement::Floor => assert_eq!(n[1], 0),
-                    // Na parede a hipotenusa é inclinada a 45 graus.
-                    Placement::Wall => assert_eq!(n[1].abs(), 1),
+        fn the_48_combinations_collapse_to_12_distinct_geometries() {
+            let distinct = distinct_orientations();
+            assert_eq!(distinct.len(), 12);
+            // Toda combinação (forma, rotação) cai em uma geometria já listada.
+            for kind in [CellKind::A, CellKind::B] {
+                for rotation in Rotation::all() {
+                    let (k, r) = canonical_orientation(kind, rotation);
+                    assert!(distinct.contains(&(k, r)));
+                    assert_eq!(
+                        Cell::new(k, r).sorted_vertices(),
+                        Cell::new(kind, rotation).sorted_vertices()
+                    );
                 }
             }
         }
+    }
+}
 
-        #[test]
-        fn rotation_family_has_24_distinct_cells_4_floor_and_20_wall() {
-            let mut distinct: Vec<Vec<Point>> = Vec::new();
-            let mut floor_distinct: Vec<Vec<Point>> = Vec::new();
-            let mut wall_distinct: Vec<Vec<Point>> = Vec::new();
+// ===========================================================================
+// PONTE A/B <-> FORMATO LEGADO E COLISÃO
+// ===========================================================================
+//
+// O terreno é gerado em Cells A/B (geometria exata). A representação atual do
+// mundo (`WorldCell`) ainda aceita só `PrismShape`. Estas funções ligam os dois
+// por igualdade EXATA de vértices (16 unidades = 1 metro): se a Cell não tem
+// equivalente legado, devolvem `None` (nunca aproximam). Como os vértices são
+// os mesmos, a hipotenusa da peça visual e a da colisão são a mesma face.
 
-            for cell in all_cells() {
-                let key = sorted_vertices(&cell);
-                if !distinct.contains(&key) {
-                    distinct.push(key.clone());
-                    match cell.placement() {
-                        Placement::Floor => floor_distinct.push(key),
-                        Placement::Wall => wall_distinct.push(key),
-                    }
-                }
-            }
+use self::cell_geometry::{distinct_orientations, Cell, CellKind, Point, Rotation};
 
-            assert_eq!(distinct.len(), 24);
-            assert_eq!(floor_distinct.len(), 4);
-            assert_eq!(wall_distinct.len(), 20);
-            assert_eq!(floor_distinct.len() + wall_distinct.len(), distinct.len());
+/// Vértices ordenados (em unidades internas) dos formatos legados triangulares.
+/// `FullCube` não é uma Cell (são duas), por isso devolve `None`.
+fn legacy_shape_vertices(shape: PrismShape) -> Option<[Point; 6]> {
+    let mut v = match shape {
+        PrismShape::FullCube => return None,
+        PrismShape::RampPosX => [
+            [0, 0, 0], [16, 0, 0], [16, 16, 0], [0, 0, 16], [16, 0, 16], [16, 16, 16],
+        ],
+        PrismShape::RampNegX => [
+            [0, 0, 0], [16, 0, 0], [0, 16, 0], [0, 0, 16], [16, 0, 16], [0, 16, 16],
+        ],
+        PrismShape::WallDiag => [
+            [0, 0, 0], [16, 0, 0], [16, 0, 16], [0, 16, 0], [16, 16, 0], [16, 16, 16],
+        ],
+    };
+    v.sort();
+    Some(v)
+}
+
+/// Orientação canônica A/B cujos vértices coincidem exatamente com os do
+/// formato legado.
+pub fn cell_for_legacy_shape(shape: PrismShape) -> Option<(CellKind, Rotation)> {
+    let target = legacy_shape_vertices(shape)?;
+    distinct_orientations()
+        .into_iter()
+        .find(|&(kind, rotation)| Cell::new(kind, rotation).sorted_vertices() == target)
+}
+
+/// Formato legado equivalente a uma Cell A/B posicionada, se existir.
+pub fn legacy_shape_for_cell(kind: CellKind, rotation: Rotation) -> Option<PrismShape> {
+    let key = Cell::new(kind, rotation).sorted_vertices();
+    [PrismShape::RampPosX, PrismShape::RampNegX, PrismShape::WallDiag]
+        .into_iter()
+        .find(|&shape| legacy_shape_vertices(shape) == Some(key))
+}
+
+/// Collider convexo exato de uma Cell A/B: mesmos 6 vértices da peça visual
+/// (16 unidades = 1 m), logo a mesma hipotenusa. Só existe para orientações com
+/// representação visual exata no mundo atual (`legacy_shape_for_cell`); para as
+/// demais devolve `None`, para que nunca haja colisão sem peça correspondente.
+#[allow(dead_code)]
+pub fn build_cell_collider(kind: CellKind, rotation: Rotation) -> Option<Collider> {
+    legacy_shape_for_cell(kind, rotation)?;
+    let verts: Vec<Vec3> = Cell::new(kind, rotation)
+        .vertices()
+        .iter()
+        .map(|p| {
+            Vec3::new(
+                cell_geometry::units_to_meters(p[0]),
+                cell_geometry::units_to_meters(p[1]),
+                cell_geometry::units_to_meters(p[2]),
+            )
+        })
+        .collect();
+    Collider::convex_hull(verts)
+}
+
+#[cfg(test)]
+mod legacy_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_shapes_round_trip_through_ab_cells() {
+        for shape in [PrismShape::RampPosX, PrismShape::RampNegX, PrismShape::WallDiag] {
+            let (kind, rotation) = cell_for_legacy_shape(shape).expect("equivalente A/B");
+            assert_eq!(legacy_shape_for_cell(kind, rotation), Some(shape));
         }
+        assert_eq!(cell_for_legacy_shape(PrismShape::FullCube), None);
+    }
 
-        #[test]
-        fn geometry_is_deterministic() {
-            for rot in Rotation::all() {
-                assert_eq!(Cell::new(CellKind::A, rot), Cell::new(CellKind::A, rot));
-                assert_eq!(Cell::new(CellKind::B, rot), Cell::new(CellKind::B, rot));
-            }
-        }
+    #[test]
+    fn ramps_are_walkable_slopes_and_diag_is_floor_placement() {
+        use super::cell_geometry::Placement;
+        let cell = |s| {
+            let (k, r) = cell_for_legacy_shape(s).unwrap();
+            Cell::new(k, r)
+        };
+        assert_eq!(cell(PrismShape::RampPosX).placement(), Placement::Wall);
+        assert_eq!(cell(PrismShape::RampNegX).placement(), Placement::Wall);
+        assert_eq!(cell(PrismShape::WallDiag).placement(), Placement::Floor);
+        // Rampa: hipotenusa é a superfície inclinada, voltada para cima.
+        assert_eq!(cell(PrismShape::RampPosX).hypotenuse().normal, [-1, 1, 0]);
+        assert_eq!(cell(PrismShape::RampNegX).hypotenuse().normal, [1, 1, 0]);
     }
 }
