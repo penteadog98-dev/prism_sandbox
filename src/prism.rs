@@ -9,42 +9,24 @@ pub enum PrismShape {
     WallDiag, // Parede vertical cortada a 45° no plano XZ
 }
 
-/// Gera a hitbox Convex Hull leve (6 vértices) para cada formato de prisma
+/// Gera a hitbox Convex Hull leve (6 vértices; 8 no cubo) para cada formato.
+/// Os vértices vêm da mesma definição inteira A/B usada pela ponte legada
+/// (`shape_points`), em unidades de 1/16 de metro: colisão e geometria das
+/// Cells não têm tabelas separadas.
 pub fn build_prism_collider(shape: PrismShape) -> Collider {
-    let verts = match shape {
-        PrismShape::FullCube => vec![
-            Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0),
-            Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0),
-            Vec3::new(1.0, 1.0, 1.0), Vec3::new(0.0, 1.0, 1.0),
-        ],
-        PrismShape::RampPosX => vec![
-            Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0),
-            Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 1.0), Vec3::new(1.0, 1.0, 1.0),
-        ],
-        PrismShape::RampNegX => vec![
-            Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 1.0),
-        ],
-        PrismShape::WallDiag => vec![
-            Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 1.0),
-            Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 1.0),
-        ],
-    };
-
-    Collider::convex_hull(verts).expect("Falha ao gerar Convex Hull do prisma")
+    hull_from_points(&shape_points(shape)).expect("Falha ao gerar Convex Hull do prisma")
 }
 
 // ===========================================================================
 // GEOMETRIA A/B DAS CELLS (Etapa 1 da especificação: validação matemática)
 // ===========================================================================
 //
-// Tudo acima deste bloco é legado e permanece intacto como referência
-// histórica: `PrismShape` e `build_prism_collider` NÃO são mapeados para A/B.
+// `PrismShape` (acima) continua sendo o formato aceito pelo mundo atual. Ao
+// fim do arquivo, uma ponte liga cada formato a sua Cell A/B por igualdade
+// exata de vértices, e `build_prism_collider` usa essa mesma tabela.
 //
-// O módulo abaixo é matemática pura: não depende de Bevy nem de Avian3D, usa
-// somente inteiros e não é usado pelo jogo ainda (portanto não altera nenhum
-// comportamento em execução). Os testes são determinísticos, sem janela, sem
+// O módulo abaixo é matemática pura: não depende de Bevy nem de Avian3D e usa
+// somente inteiros. Os testes são determinísticos, sem janela, sem
 // GPU, sem arquivos, sem relógio e sem aleatoriedade, então podem rodar no CI:
 //
 //     cargo test cell_geometry
@@ -527,6 +509,25 @@ pub mod cell_geometry {
             .expect("toda Cell coincide com uma das 12 geometrias distintas")
     }
 
+    /// As duas Cells complementares de um Block de PAREDE: triângulos laterais
+    /// (normais no eixo `axis`, X ou Z) e hipotenusa a 45 graus. Juntas formam o
+    /// Block inteiro; o volume é igual ao de um Block de chão, só muda a divisão.
+    /// `None` para `Axis::Y`, que é a divisão de chão/teto.
+    pub fn wall_block_cells(axis: Axis) -> Option<[(CellKind, Rotation); 2]> {
+        let (kind, rotation) = distinct_orientations().into_iter().find(|&(k, r)| {
+            let cell = Cell::new(k, r);
+            cell.placement() == Placement::Wall && cell.triangle_axis() == axis
+        })?;
+        let other = match kind {
+            CellKind::A => CellKind::B,
+            CellKind::B => CellKind::A,
+        };
+        Some([
+            canonical_orientation(kind, rotation),
+            canonical_orientation(other, rotation),
+        ])
+    }
+
     // =======================================================================
     // Testes
     // =======================================================================
@@ -927,15 +928,25 @@ pub fn legacy_shape_for_cell(kind: CellKind, rotation: Rotation) -> Option<Prism
         .find(|&shape| legacy_shape_vertices(shape) == Some(key))
 }
 
-/// Collider convexo exato de uma Cell A/B: mesmos 6 vértices da peça visual
-/// (16 unidades = 1 m), logo a mesma hipotenusa. Só existe para orientações com
-/// representação visual exata no mundo atual (`legacy_shape_for_cell`); para as
-/// demais devolve `None`, para que nunca haja colisão sem peça correspondente.
-#[allow(dead_code)]
-pub fn build_cell_collider(kind: CellKind, rotation: Rotation) -> Option<Collider> {
-    legacy_shape_for_cell(kind, rotation)?;
-    let verts: Vec<Vec3> = Cell::new(kind, rotation)
-        .vertices()
+/// Vértices de qualquer formato legado, em unidades internas: o cubo é a união
+/// de A e B canônicas; os demais vêm da tabela de `legacy_shape_vertices`.
+fn shape_points(shape: PrismShape) -> Vec<Point> {
+    match legacy_shape_vertices(shape) {
+        Some(v) => v.to_vec(),
+        None => {
+            let mut v = Cell::canonical(CellKind::A).vertices().to_vec();
+            for p in Cell::canonical(CellKind::B).vertices() {
+                if !v.contains(&p) {
+                    v.push(p);
+                }
+            }
+            v
+        }
+    }
+}
+
+fn hull_from_points(points: &[Point]) -> Option<Collider> {
+    let verts: Vec<Vec3> = points
         .iter()
         .map(|p| {
             Vec3::new(
@@ -946,6 +957,17 @@ pub fn build_cell_collider(kind: CellKind, rotation: Rotation) -> Option<Collide
         })
         .collect();
     Collider::convex_hull(verts)
+}
+
+/// Collider convexo exato de uma Cell A/B: mesmos 6 vértices da peça visual
+/// (16 unidades = 1 m), logo a mesma hipotenusa. Só existe para orientações com
+/// representação visual exata no mundo atual (`legacy_shape_for_cell`); para as
+/// demais devolve `None`, para que nunca haja colisão sem peça correspondente.
+correspondente.
+#[allow(dead_code)]
+pub fn build_cell_collider(kind: CellKind, rotation: Rotation) -> Option<Collider> {
+    legacy_shape_for_cell(kind, rotation)?;
+    hull_from_points(&Cell::new(kind, rotation).vertices())
 }
 
 #[cfg(test)]
@@ -974,5 +996,30 @@ mod legacy_bridge_tests {
         // Rampa: hipotenusa é a superfície inclinada, voltada para cima.
         assert_eq!(cell(PrismShape::RampPosX).hypotenuse().normal, [-1, 1, 0]);
         assert_eq!(cell(PrismShape::RampNegX).hypotenuse().normal, [1, 1, 0]);
+    }
+
+    #[test]
+    fn wall_block_cells_are_complementary_lateral_triangle_cells() {
+        use super::cell_geometry::{wall_block_cells, Axis, Placement, BLOCK_VOLUME};
+        assert_eq!(wall_block_cells(Axis::Y), None);
+        for axis in [Axis::X, Axis::Z] {
+            let [p, q] = wall_block_cells(axis).expect("par de parede");
+            let (c, d) = (Cell::new(p.0, p.1), Cell::new(q.0, q.1));
+            for cell in [&c, &d] {
+                assert_eq!(cell.placement(), Placement::Wall);
+                assert_eq!(cell.triangle_axis(), axis);
+            }
+            // Juntas formam o Block e dividem a hipotenusa, com normais opostas.
+            assert_eq!(c.volume() + d.volume(), BLOCK_VOLUME);
+            let (hc, hd) = (c.hypotenuse(), d.hypotenuse());
+            let mut vc = hc.vertices().to_vec();
+            let mut vd = hd.vertices().to_vec();
+            vc.sort();
+            vd.sort();
+            assert_eq!(vc, vd);
+            for k in 0..3 {
+                assert_eq!(hc.normal[k], -hd.normal[k]);
+            }
+        }
     }
 }
