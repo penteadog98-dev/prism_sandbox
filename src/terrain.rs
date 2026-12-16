@@ -16,6 +16,12 @@
 //! geometrias); o mundo ainda não as representa, então `apply_to_world` as
 //! devolve como não mapeadas.
 //!
+//! Divisão dos Blocks: chão, corpo dos platôs e tetos usam a divisão de chão/teto
+//! (`Block`); paredes e pilares usam a divisão de parede (`WallBlock`), com
+//! triângulos laterais. O mundo atual só tem `FullCube`, que é o Block sem
+//! informação de divisão: o volume e a colisão são exatos, mas a triangulação
+//! visual das faces fica a cargo de quem desenha (ver limitações).
+//!
 //! Convenção: 1 célula de grade = 1 Block = 16 unidades = 1 metro; y = 0 é o
 //! primeiro nível do chão (superfície base em y = 1).
 
@@ -23,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 
-use crate::prism::cell_geometry::{canonical_orientation, CellKind, Rotation};
+use crate::prism::cell_geometry::{canonical_orientation, Axis, CellKind, Rotation};
 use crate::prism::{cell_for_legacy_shape, legacy_shape_for_cell, PrismShape};
 use crate::{VoxelWorld, WorldCell};
 
@@ -59,9 +65,14 @@ pub struct TerrainSeed(pub u64);
 pub struct UnmappedTerrainCells(pub Vec<(CellPos, TerrainCell)>);
 
 /// Conteúdo de uma posição: Block inteiro (duas Cells A+B) ou uma Cell.
+///
+/// Um Block é sempre o mesmo volume; o que muda é a divisão em A/B:
+/// - `Block`: divisão de chão/teto (triângulos para cima e para baixo);
+/// - `WallBlock`: divisão de parede (triângulos laterais, normais no eixo dado).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TerrainCell {
     Block,
+    WallBlock { axis: Axis },
     Half { kind: CellKind, rotation: Rotation },
 }
 
@@ -241,14 +252,17 @@ impl TerrainData {
             let lintel_y = base + hp;
 
             let mut volume: Vec<CellPos> = Vec::new();
-            let mut solid: Vec<CellPos> = Vec::new();
+            let mut solid: Vec<(CellPos, TerrainCell)> = Vec::new();
             for x in x0..x0 + w {
                 for z in z0..z0 + d {
                     let corner = (x == x0 || x == x0 + w - 1) && (z == z0 || z == z0 + d - 1);
                     for y in height[idx(x, z)]..=lintel_y {
                         volume.push((x, y, z));
-                        if corner || y == lintel_y {
-                            solid.push((x, y, z));
+                        // Laje = teto (divisão de chão/teto); pilar = parede.
+                        if y == lintel_y {
+                            solid.push(((x, y, z), TerrainCell::Block));
+                        } else if corner {
+                            solid.push(((x, y, z), TerrainCell::WallBlock { axis: Axis::X }));
                         }
                     }
                 }
@@ -256,8 +270,8 @@ impl TerrainData {
             if !all_free(&cells, &reserved, &volume) {
                 continue;
             }
-            for pos in solid {
-                cells.insert(pos, TerrainCell::Block);
+            for (pos, cell) in solid {
+                cells.insert(pos, cell);
             }
             reserved.extend(volume);
             stats.arches += 1;
@@ -293,8 +307,11 @@ impl TerrainData {
             if in_spawn_zone || !all_free(&cells, &reserved, &volume) {
                 continue;
             }
+            // Parede ao longo de X mostra faces largas em ±Z (triângulos em Z);
+            // ao longo de Z, faces largas em ±X (triângulos em X).
+            let axis = if horizontal { Axis::Z } else { Axis::X };
             for pos in volume {
-                cells.insert(pos, TerrainCell::Block);
+                cells.insert(pos, TerrainCell::WallBlock { axis });
             }
             stats.walls += 1;
             stats.wall_height_counts[wh as usize] += 1;
@@ -328,7 +345,8 @@ pub fn apply_to_world(data: &TerrainData, world: &mut VoxelWorld) -> Vec<(CellPo
     let mut unmapped = Vec::new();
     for (&pos, &cell) in &data.cells {
         let shape = match cell {
-            TerrainCell::Block => Some(PrismShape::FullCube),
+            // Volume exato do Block; a divisão A/B não existe no formato legado.
+            TerrainCell::Block | TerrainCell::WallBlock { .. } => Some(PrismShape::FullCube),
             TerrainCell::Half { kind, rotation } => legacy_shape_for_cell(kind, rotation),
         };
         match shape {
@@ -356,6 +374,16 @@ pub fn generate_terrain(
             "terreno: {} Cells sem equivalente legado exato não foram colocadas no mundo (primeira em {:?}); ver UnmappedTerrainCells",
             unmapped.len(),
             pos
+        );
+    }
+    let wall_blocks = data
+        .cells
+        .values()
+        .filter(|c| matches!(c, TerrainCell::WallBlock { .. }))
+        .count();
+    if wall_blocks > 0 {
+        warn!(
+            "terreno: {wall_blocks} Blocks de parede entram no mundo como FullCube (volume e colisão exatos); a divisão lateral A/B depende de quem desenha"
         );
     }
     commands.insert_resource(UnmappedTerrainCells(unmapped));
@@ -438,11 +466,18 @@ mod tests {
     }
 
     #[test]
-    fn every_half_cell_has_an_exact_legacy_shape() {
-        for cell in data().cells.values() {
-            if let TerrainCell::Half { kind, rotation } = *cell {
-                assert!(legacy_shape_for_cell(kind, rotation).is_some());
+    fn every_half_cell_has_an_exact_legacy_shape_and_walls_use_lateral_split() {
+        let d = data();
+        for cell in d.cells.values() {
+            match *cell {
+                TerrainCell::Half { kind, rotation } => {
+                    assert!(legacy_shape_for_cell(kind, rotation).is_some());
+                }
+                TerrainCell::WallBlock { axis } => assert_ne!(axis, Axis::Y),
+                TerrainCell::Block => {}
             }
         }
+        // Todo bloco de parede ou pilar é WallBlock; só chão, platôs e lajes são Block.
+        assert!(d.cells.values().any(|c| matches!(c, TerrainCell::WallBlock { .. })));
     }
 }
