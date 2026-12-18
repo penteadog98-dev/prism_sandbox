@@ -7,6 +7,10 @@ edition = "2021"
 bevy = { version = "0.15", features = ["webgl2"] }
 avian3d = "0.2"
 
+# Runtime Luau para a lógica do jogo (WASM será validado em etapa própria).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mlua = { version = "0.12.3", features = ["luau", "send"] }
+
 # Dependências compiladas com otimização mesmo no perfil dev
 [profile.dev]
 opt-level = 1
