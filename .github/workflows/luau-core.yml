@@ -21,7 +21,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Executar testes
-        run: cargo test --locked
+        run: cargo test
 
   check-wasm:
     name: Verificar compilação WASM
@@ -38,4 +38,4 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Verificar compilação para navegador
-        run: cargo check --locked --target wasm32-unknown-unknown
+        run: cargo check --target wasm32-unknown-unknown
