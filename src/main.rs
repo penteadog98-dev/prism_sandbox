@@ -3,6 +3,7 @@ mod diag;
 mod player;
 mod player_ui;
 mod prism;
+mod scripting;
 mod terrain;
 
 use avian3d::prelude::*;
@@ -99,7 +100,7 @@ struct CellColliderEntity(IVec3);
 
 fn main() {
     App::new()
-        .add_plugins(diag::DiagPlugin)
+        .add_plugins((diag::DiagPlugin, scripting::ScriptingPlugin))
         .insert_resource(ClearColor(sky_color()))
         .insert_resource(AmbientLight {
             color: Color::WHITE,
