@@ -1,0 +1,41 @@
+name: Validar Luau Core
+
+on:
+  push:
+    branches: [luau-core]
+  pull_request:
+    branches: [luau-core]
+  workflow_dispatch:
+
+jobs:
+  test-native:
+    name: Testes nativos (Rust + Luau)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust estável
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache de dependências
+        uses: Swatinem/rust-cache@v2
+
+      - name: Executar testes
+        run: cargo test --locked
+
+  check-wasm:
+    name: Verificar compilação WASM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust com alvo WASM
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache de dependências
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verificar compilação para navegador
+        run: cargo check --locked --target wasm32-unknown-unknown
