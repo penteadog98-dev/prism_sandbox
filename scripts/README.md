@@ -1,18 +1,15 @@
 # Scripts Luau
 
-Este diretório conterá a lógica de jogo executada pelo runtime Prism.
+Este diretório contém a lógica de jogo executada pelo runtime Prism.
 
 - Cada módulo usa Luau padrão e retorna uma tabela.
 - Módulos não acessam Bevy, Avian3D ou ECS diretamente.
-- Dependências serão injetadas pelo bootstrap/loader; não pressupor `script.Parent` ou APIs Roblox.
-- Chamadas ao motor usam API Prism tipada, validada no lado Rust.
+- Dependências são carregadas pelo bootstrap/loader; não pressupor `script.Parent` ou APIs Roblox.
+- Chamadas ao motor usam a API Prism tipada, validada no lado Rust.
 - Não duplicar regras de jogo em Rust para contornar uma API Luau ainda ausente.
 
-Domínio terrain:
-- generation: seed, altura, estruturas e geração procedural.
-- geometry: Cells A/B, orientações, faces e posicionamento Prism.
-- composition: blocos, rampas, paredes, pisos e tetos.
-- chunks: coordenadas, vizinhança, ativação e atualizações.
-- validation: ocupação, limites e consistência.
+## Terreno
 
-Os módulos iniciais são esqueletos documentados. A implementação será incremental e testada.
+A pasta `terrain/geometry` contém os módulos geométricos ativos: Prism, Cells A/B, rotações, faces e posicionamento.
+
+Os módulos de Chunks, composição, geração e validação serão adicionados quando suas implementações começarem. Não manter arquivos vazios ou esqueletos separados apenas para reservar nomes; cada novo módulo deve corresponder a uma responsabilidade implementada e necessária.

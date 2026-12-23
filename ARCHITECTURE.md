@@ -20,7 +20,11 @@ A redução de `main.rs` e a migração de regras para Luau serão incrementais,
 
 ## Estrutura Luau
 
-`scripts/init.luau` é a entrada da lógica de jogo. `scripts/terrain/init.luau` é a entrada do domínio de terreno, organizado em generation, geometry, composition, chunks e validation. Cada módulo retorna uma tabela Luau; dependências serão injetadas pelo loader Rust–Luau, sem pressupor APIs Roblox.
+`scripts/init.luau` é a entrada da lógica de jogo. `scripts/terrain/init.luau` é a entrada do domínio de terreno. Atualmente, `scripts/terrain/geometry/` contém os módulos geométricos ativos: Prism, Cells, faces, rotações e posicionamento.
+
+Chunks, composição, geração e validação serão organizadas em módulos quando suas implementações forem iniciadas. Não criar antecipadamente vários arquivos vazios para cada conceito; separar módulos quando houver responsabilidades e dependências reais que justifiquem a divisão.
+
+Cada módulo retorna uma tabela Luau; dependências serão carregadas pelo loader Rust–Luau, sem pressupor APIs Roblox.
 
 ## Invariantes preservados
 
@@ -35,4 +39,4 @@ A redução de `main.rs` e a migração de regras para Luau serão incrementais,
 
 ## Limites desta etapa
 
-Esta reorganização cria a árvore inicial de módulos Luau e documenta as fronteiras. Não implementa ainda loader, API Rust–Luau, migração das regras ou runtime WASM. Os módulos são pontos de extensão, não funcionalidades prontas.
+Esta organização mantém os módulos geométricos existentes e remove apenas esqueletos vazios ainda não utilizados. Não implementa loader, API Rust–Luau, migração das regras ou runtime WASM. Os domínios restantes serão implementados incrementalmente, sem reservar arquivos prematuramente.
